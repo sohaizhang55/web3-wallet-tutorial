@@ -1,0 +1,92 @@
+<div class="card">
+  <h2>Logs <span class="tag net" data-net="label"></span></h2>
+  <p class="desc">直接调 <span class="mono">eth_getLogs</span>：按发出日志的合约（token）和 topic0~3 过滤。
+    topic0 = keccak256(事件签名)，topic1~3 = 事件里标了 <span class="mono">indexed</span> 的参数，其余参数在 data 里。</p>
+
+  <div class="row">
+    <input id="token" placeholder="token 合约地址 0x...（留空=任意合约）">
+  </div>
+  <div class="row"><input id="topic0" placeholder="topic0：事件签名哈希（留空=任意事件）"></div>
+  <div class="row"><input id="topic1" placeholder="topic1：如 Transfer 的 from"></div>
+  <div class="row"><input id="topic2" placeholder="topic2：如 Transfer 的 to"></div>
+  <div class="row"><input id="topic3" placeholder="topic3：如 ERC721 的 tokenId"></div>
+  <p class="hint">topic 可填 0x+64 位 hex，也可直接填地址（自动左补 0 到 32 字节）；多个值用逗号分隔表示「或」；留空表示任意。</p>
+
+  <div class="row">
+    <span class="hint" style="margin:0">快捷填写：</span>
+    <button class="ghost" onclick="preset('transfer')">Transfer（全部）</button>
+    <button class="ghost" onclick="preset('in')">转入当前钱包</button>
+    <button class="ghost" onclick="preset('out')">当前钱包转出</button>
+    <button class="ghost" onclick="preset('approval')">Approval</button>
+    <button class="ghost" onclick="preset('clear')">清空 topic</button>
+  </div>
+
+  <div class="row">
+    <label class="hint" style="margin:0">回溯区块数</label>
+    <input id="lookback" type="number" style="max-width:120px">
+    <button onclick="readLogs()">查 Logs</button>
+  </div>
+  <p class="hint" id="lookbackHint"></p>
+  <div class="out" id="outLogs"></div>
+</div>
+
+<script>
+// 常见事件的 topic0 = keccak256(签名)
+const TOPIC = {
+  transfer: '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', // Transfer(address,address,uint256)
+  approval: '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925', // Approval(address,address,uint256)
+};
+
+function setTopics(t0='', t1='', t2='', t3=''){
+  [t0,t1,t2,t3].forEach((v,i)=>$('topic'+i).value=v);
+}
+
+function preset(kind){
+  const me = cur();
+  if((kind==='in'||kind==='out') && !me) return show('outLogs','请先在上面选一个钱包','err');
+  if(kind==='transfer') setTopics(TOPIC.transfer);
+  if(kind==='in')       setTopics(TOPIC.transfer, '', me);   // to = 我（topic2）
+  if(kind==='out')      setTopics(TOPIC.transfer, me);       // from = 我（topic1）
+  if(kind==='approval') setTopics(TOPIC.approval);
+  if(kind==='clear')    setTopics();
+}
+
+// 切网络：token 默认填该网络的示例代币；回溯区块数的默认值/上限跟着网络走
+document.addEventListener('netchange', e=>{
+  const n = e.detail;
+  $('token').value = n.token;
+  $('lookback').value = n.lookback;
+  $('lookback').max = n.maxLookback;
+  $('lookbackHint').textContent = `${n.label}：默认回溯 ${n.lookback} 块，最多 ${n.maxLookback} 块（节点对 eth_getLogs 范围有限制）。token 默认是示例代币 ${n.tokenSymbol}。`;
+});
+
+function fmtLog(l){
+  let s = `<span class="k">区块</span> ${l.block}  <span class="k">#</span>${l.logIndex}  <span class="k">合约</span> ${l.contract}\n`;
+  const ev = l.event;
+  if(ev){
+    s += `<span class="ok">${esc(ev.name)}</span>`;
+    for(const [k,v] of Object.entries(ev)){ if(k!=='name') s += `\n  <span class="k">${esc(k)}</span> ${esc(v)}`; }
+    s += '\n';
+  }else{
+    s += `<span class="warn">（未识别的事件，原始数据）</span>\n`;
+  }
+  s += l.topics.map((t,i)=>`  <span class="k">topic${i}</span> ${t}`).join('\n');
+  s += `\n  <span class="k">data</span>   ${l.data.length>130 ? l.data.slice(0,130)+'…' : l.data}`;
+  s += `\n  <a href="${l.url}" target="_blank">查看交易</a>`;
+  return s;
+}
+
+async function readLogs(){
+  const q = new URLSearchParams({token:$('token').value.trim(), lookback:$('lookback').value||net.lookback});
+  for(let i=0;i<4;i++) q.set('topic'+i, $('topic'+i).value.trim());
+  show('outLogs','扫描链上日志中…');
+  try{
+    const j = await api('logs', q.toString());
+    let head = `<span class="k">网络</span> ${esc(j.network)}  <span class="k">区块范围</span> ${j.fromBlock} ~ ${j.toBlock}\n`
+             + `<span class="k">实际发给节点的 filter</span>\n${esc(JSON.stringify(j.filter, null, 2))}\n\n`;
+    if(!j.total){ show('outLogs', head+'这段区块里没有匹配的日志。（新钱包为空很正常；先去 <a href="/send">转账</a> 转一笔再回来看。）'); return; }
+    const more = j.total>j.count ? `（共 ${j.total} 条，只显示最新 ${j.count} 条）` : '';
+    show('outLogs', head+`<span class="ok">找到 ${j.total} 条日志</span>${more}\n\n`+j.logs.map(fmtLog).join('\n\n'), 'ok');
+  }catch(e){ show('outLogs','❌ '+esc(e.message),'err'); }
+}
+</script>

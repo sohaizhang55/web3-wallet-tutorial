@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · web3 钱包教程</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <h1>web3 钱包测试</h1>
+  <p class="sub">链上逻辑全部在后端 PHP（<span class="mono">src/</span>），任何 EVM 链通用。当前网络：<span data-net="chain"></span>。</p>
+  <div class="banner">⚠ 仅测试网 ，个人学习用。</div>
+
+  <nav class="nav">{{nav}}</nav>
+
+  <div class="bar">
+    <label>网络</label>
+    <select id="network" style="min-width:200px"></select>
+    <label>当前钱包</label>
+    <select id="wallet"></select>
+    <button class="ghost" id="copyWallet" onclick="copyText(cur(), this)" title="复制当前钱包地址">复制</button>
+    <button class="ghost" onclick="loadWallets()">刷新</button>
+    <span id="walletCount" class="hint" style="margin:0"></span>
+  </div>
+
+{{content}}
+</div>
+</body>
+</html>

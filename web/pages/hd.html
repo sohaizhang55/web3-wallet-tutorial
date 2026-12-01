@@ -1,0 +1,22 @@
+<div class="card">
+  <h2>HD 钱包 <span class="tag off">离线</span></h2>
+  <p class="desc">一句助记词按 m/44'/60'/0'/0/{index} 派生多个地址。留空=生成新助记词；填入=恢复。account 0 会存为钱包。</p>
+  <div class="row">
+    <input id="mnemonic" placeholder="留空生成新的；或粘贴 12 个单词恢复">
+    <button onclick="hdCreate()">生成 / 恢复</button>
+  </div>
+  <div class="out" id="out5"></div>
+</div>
+
+<script>
+async function hdCreate(){
+  show('out5','派生中…');
+  try{
+    const m = $('mnemonic').value.trim();
+    const j = await post('hd_create', m?{mnemonic:m}:{});
+    const list = j.accounts.map(a=>`  account ${a.index}:  ${a.address}`).join('\n');
+    show('out5', `<span class="ok">${j.recover?'用已有助记词派生':'✅ 生成新助记词'}</span>\n<span class="k">助记词</span> ${esc(j.mnemonic)}\n\n前 5 个地址：\n${list}\n\n<span class="warn">account 0 已存为钱包：${j.saved}</span>\n助记词=所有地址的总钥匙，别放真钱、别提交 git。`, 'ok');
+    await selectWallet(j.saved);
+  }catch(e){ show('out5','❌ '+esc(e.message),'err'); }
+}
+</script>

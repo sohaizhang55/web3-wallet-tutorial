@@ -1,0 +1,75 @@
+:root{
+  --bg:#0f1115; --card:#181b22; --line:#272b35; --fg:#e6e9ef; --muted:#8b93a3;
+  --accent:#4f8cff; --ok:#3fb950; --warn:#d29922; --err:#f85149; --code:#0b0d11;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.6 -apple-system,"Segoe UI",system-ui,"Microsoft YaHei",sans-serif}
+a{color:var(--accent)}
+.wrap{max-width:860px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 16px}
+.banner{background:#2a1f12;border:1px solid var(--warn);color:#f0cf96;
+  border-radius:8px;padding:10px 12px;margin:0 0 20px;font-size:13px}
+.bar{position:sticky;top:0;background:var(--bg);padding:12px 0;border-bottom:1px solid var(--line);
+  display:flex;gap:8px;align-items:center;flex-wrap:wrap;z-index:5;margin-bottom:20px}
+.bar label{color:var(--muted)}
+select,input,button,textarea{font:inherit;color:var(--fg);background:var(--code);
+  border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+select{min-width:260px;max-width:100%}
+textarea{width:100%;resize:vertical;min-height:52px}
+button{background:var(--accent);border-color:var(--accent);color:#fff;cursor:pointer;font-weight:600}
+button.ghost{background:var(--code);border-color:var(--line);color:var(--fg);font-weight:500}
+button:disabled{opacity:.5;cursor:default}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 16px}
+.card h2{font-size:15px;margin:0 0 2px;display:flex;align-items:center;gap:8px}
+.card .desc{color:var(--muted);font-size:13px;margin:0 0 12px}
+.sec{font-size:13px;font-weight:700;color:var(--muted);letter-spacing:.04em;
+  margin:28px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.sec:first-of-type{margin-top:8px}
+.sec .off{color:#7ee0a0} .sec .net{color:#8fb6ff}
+.tag{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--line)}
+.tag.off{color:#7ee0a0;border-color:#2c5a3a;background:#122018}
+.tag.net{color:#8fb6ff;border-color:#2b426e;background:#111a2b}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.row>input{flex:1;min-width:180px}
+.out{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:10px 12px;
+  margin-top:10px;white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,monospace;
+  font-size:12.5px;display:none}
+.out.show{display:block}
+.out .k{color:var(--muted)}
+.out .ok{color:var(--ok)} .out .err{color:var(--err)} .out .warn{color:var(--warn)}
+.mono{font-family:ui-monospace,Consolas,monospace}
+.hint{color:var(--muted);font-size:12px;margin-top:6px}
+
+/* ---- 顶部导航（拆页后新增） ---- */
+.nav{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 16px}
+.nav a{color:var(--muted);text-decoration:none;padding:6px 10px;border-radius:6px;border:1px solid transparent;font-size:13px}
+.nav a:hover{color:var(--fg);background:var(--card)}
+.nav a.active{color:var(--fg);background:var(--card);border-color:var(--line)}
+.nav .dot-off{color:#7ee0a0} .nav .dot-net{color:#8fb6ff}
+.nav .sep{width:1px;background:var(--line);margin:4px 4px}
+
+/* ---- 总览页功能卡片 ---- */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+a.feature{display:block;text-decoration:none;color:var(--fg);background:var(--card);border:1px solid var(--line);
+  border-radius:10px;padding:14px 16px}
+a.feature:hover{border-color:var(--accent)}
+a.feature h2{font-size:15px;margin:2px 0 4px}
+a.feature p{color:var(--muted);font-size:13px;margin:0}
+
+/* ---- 首页水龙头列表 ---- */
+.faucets{display:grid;gap:8px}
+.faucet{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.faucet.current{border-color:var(--accent)}
+.faucet a{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;word-break:break-all}
+
+/* ---- 表格（首页代币合约地址） ---- */
+.tbl-wrap{overflow-x:auto}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;color:var(--muted);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line)}
+.tbl td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tbl td.mono{word-break:break-all;font-size:12.5px}
+.tbl tr.current td{background:#111a2b}
+.tbl .nowrap{white-space:nowrap}
+.tbl .nowrap button{padding:3px 10px;margin-right:6px}

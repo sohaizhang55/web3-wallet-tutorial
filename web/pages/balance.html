@@ -1,0 +1,21 @@
+<div class="card">
+  <h2>查余额 <span class="tag net" data-net="label"></span></h2>
+  <p class="desc">查原生币 <span data-net="native"></span> 和示例代币 <span data-net="token"></span> 的余额。默认查当前钱包，也可手填任意地址。</p>
+  <div class="row">
+    <input id="balAddr" placeholder="0x... 默认当前钱包">
+    <button onclick="checkBalance()">查余额</button>
+  </div>
+  <div class="out" id="out2"></div>
+</div>
+
+<script>
+async function checkBalance(){
+  const addr=$('balAddr').value.trim()||cur();
+  if(!addr) return show('out2','请选钱包或填地址','err');
+  show('out2','查询中…');
+  try{
+    const j = await api('balance', 'address='+encodeURIComponent(addr));
+    show('out2', `<span class="k">网络</span> ${esc(j.network)}  <span class="k">区块</span> ${j.block}\n<span class="k">地址</span> ${j.address}\n\n<span class="k">${esc(j.native.symbol)}</span>  ${j.native.balance}\n<span class="k">${esc(j.token.symbol)}</span> ${j.token.balance}  <span class="k">(合约 ${j.token.contract})</span>`);
+  }catch(e){ show('out2','❌ '+esc(e.message),'err'); }
+}
+</script>

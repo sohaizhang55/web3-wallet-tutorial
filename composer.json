@@ -1,0 +1,22 @@
+{
+    "name": "learn/web3-wallet-tutorial",
+    "description": "EVM 钱包入门：建钱包、查余额、读 Logs、转账（测试网）",
+    "type": "project",
+    "require": {
+        "php": ">=8.1",
+        "ext-gmp": "*",
+        "ext-bcmath": "*",
+        "ext-curl": "*",
+        "web3p/ethereum-tx": "^0.4",
+        "web3p/ethereum-util": "^0.1",
+        "simplito/elliptic-php": "^1.0",
+        "kornrunner/keccak": "^1.1",
+        "guzzlehttp/guzzle": "^7.8"
+    },
+    "autoload": {
+        "psr-4": { "App\\": "src/" }
+    },
+    "config": {
+        "platform-check": true
+    }
+}

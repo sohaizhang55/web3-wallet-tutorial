@@ -1,0 +1,17 @@
+<div class="card">
+  <h2>创建钱包 <span class="tag off">离线</span></h2>
+  <p class="desc">本地生成一对密钥和地址，不连链。生成后自动存到后端并选为当前钱包。同一个地址在 ETH、BSC 等所有 EVM 链上通用。</p>
+  <button onclick="createWallet()">生成新钱包</button>
+  <div class="out" id="out1"></div>
+</div>
+
+<script>
+async function createWallet(){
+  show('out1','生成中…');
+  try{
+    const j = await post('create_wallet');
+    show('out1', `<span class="ok">✅ 已生成（离线）</span>\n<span class="k">地址</span>   ${j.address}\n<span class="k">私钥</span>   ${j.privateKey}\n\n下一步：去 <a href="${j.faucet}" target="_blank">${esc(net.label)} 水龙头</a> 领测试币到这个地址，然后去 <a href="/balance">查余额</a>。\n（想换链就在上面切网络，地址不用变。）`, 'ok');
+    await selectWallet(j.address);
+  }catch(e){ show('out1','❌ '+esc(e.message),'err'); }
+}
+</script>

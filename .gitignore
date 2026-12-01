@@ -1,0 +1,3 @@
+/vendor/
+/wallets/*.json
+composer.lock

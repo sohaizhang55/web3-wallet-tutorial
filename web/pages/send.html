@@ -1,0 +1,32 @@
+<div class="card">
+  <h2>转账 <span class="tag net" data-net="label"></span></h2>
+  <p class="desc">发送方=当前钱包（后端读其私钥签名）。收款地址可从另一个钱包快速填。勾选转 <span data-net="token"></span> 则调代币合约。</p>
+  <div class="row">
+    <input id="sendTo" placeholder="收款地址 0x...">
+    <select id="toPick" class="ghost" onchange="pickTo()" style="min-width:160px"><option value="">↙ 选我的另一个钱包</option></select>
+  </div>
+  <div class="row">
+    <input id="sendAmount" placeholder="金额，如 0.001" style="max-width:160px">
+    <label class="hint" style="margin:0"><input type="checkbox" id="asToken" style="min-width:0"> 转 <span data-net="token"></span>（不勾=转 <span data-net="native"></span>）</label>
+    <button onclick="send()">签名并广播</button>
+  </div>
+  <div class="out" id="out4"></div>
+</div>
+
+<script>
+function pickTo(){ const v=$('toPick').value; if(v) $('sendTo').value=v; }
+
+async function send(){
+  const addr=cur(); if(!addr) return show('out4','请先选发送方钱包','err');
+  const to=$('sendTo').value.trim();
+  const amount=$('sendAmount').value.trim();
+  const token=$('asToken').checked?net.token:'';
+  if(!to) return show('out4','请填收款地址','err');
+  if(!amount) return show('out4','请填金额','err');
+  show('out4',`在 ${esc(net.label)} 上本地签名并广播中…（几十秒）`);
+  try{
+    const j = await post('send', {address:addr, to, amount, token});
+    show('out4', `<span class="ok">✅ 已在 ${esc(j.network)} 广播 ${esc(j.label)}</span>\n<span class="k">从</span> ${j.from}\n<span class="k">到</span> ${j.to}\n<span class="k">txid</span> ${j.txid}\n<a href="${j.url}" target="_blank">在区块浏览器查看</a>\n\n等一会儿后去 <a href="/balance">查余额</a>、<a href="/logs">查 Logs</a>。`, 'ok');
+  }catch(e){ show('out4',`❌ ${esc(e.message)}\n\n最常见：钱包在 ${esc(net.label)} 上没有测试币（gas 不够）。先去 <a href="${net.faucet}" target="_blank">水龙头</a> 领 ${esc(net.native)}。`,'err'); }
+}
+</script>

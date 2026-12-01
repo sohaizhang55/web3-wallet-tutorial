@@ -1,0 +1,20 @@
+<div class="card">
+  <h2>签名登录 <span class="tag off">离线</span></h2>
+  <p class="desc">用当前钱包私钥对消息签名，再从「消息+签名」反推地址验签。消息留空=用一句带时间戳的登录声明。</p>
+  <div class="row"><textarea id="signMsg" placeholder="要签名的消息（可留空）"></textarea></div>
+  <button onclick="signLogin()">签名并验签</button>
+  <div class="out" id="out6"></div>
+</div>
+
+<script>
+async function signLogin(){
+  const addr=cur(); if(!addr) return show('out6','请先选一个钱包','err');
+  show('out6','签名中…');
+  try{
+    const j = await post('sign', {address:addr, message:$('signMsg').value});
+    const vk = j.verified?'<span class="ok">✅ 通过：签名确实来自该地址</span>':'<span class="err">❌ 验签失败</span>';
+    const tk = j.tampered?'<span class="err">居然通过了?!</span>':'<span class="ok">❌ 失败，符合预期</span>';
+    show('out6', `<span class="k">消息</span>\n${esc(j.message)}\n\n<span class="k">签名</span> ${j.signature}\n\n<span class="k">反推地址</span> ${j.recovered}\n<span class="k">声称地址</span> ${j.claimed}\n\n${vk}\n改一个字再验：${tk}`, j.verified?'ok':'err');
+  }catch(e){ show('out6','❌ '+esc(e.message),'err'); }
+}
+</script>

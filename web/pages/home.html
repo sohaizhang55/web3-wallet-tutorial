@@ -1,0 +1,52 @@
+<div class="card">
+  <h2>领测试币</h2>
+  <p class="desc">连链的功能（查余额、读事件、转账）都需要先往钱包里领测试币付 gas。同一个地址在所有网络通用，用哪条链就去哪条链的水龙头。</p>
+  <div id="faucets" class="faucets"></div>
+</div>
+
+<div class="card">
+  <h2>代币合约地址</h2>
+  <p class="desc">原生币（ETH / BNB）是链本身的币，没有合约地址，余额直接存在账户上；LINK 这类代币是部署在链上的合约，查余额、转账都是在调这个合约。
+    同一个代币在不同链上是不同的合约地址，别混用。</p>
+  <div class="tbl-wrap"><table class="tbl" id="tokens"></table></div>
+</div>
+
+<h3 class="sec"><span class="off">●</span> 离线 · 不连链、不花钱</h3>
+<div class="grid">
+  <a class="feature" href="/create"><h2>创建钱包</h2><p>本地生成密钥对和地址，所有 EVM 链通用。</p></a>
+  <a class="feature" href="/hd"><h2>HD 钱包</h2><p>一句助记词派生多个地址。</p></a>
+  <a class="feature" href="/sign"><h2>签名登录</h2><p>personal_sign 签名 + 验签。</p></a>
+</div>
+
+<h3 class="sec"><span class="net">●</span> 连 <span data-net="label"></span> · 先领测试币（见上方）</h3>
+<div class="grid">
+  <a class="feature" href="/balance"><h2>查余额</h2><p><span data-net="native"></span> 和 <span data-net="token"></span> 代币余额。</p></a>
+  <a class="feature" href="/logs"><h2>Logs</h2><p>eth_getLogs 按 token、topic 查事件日志。</p></a>
+  <a class="feature" href="/send"><h2>转账</h2><p>本地签名、广播交易。</p></a>
+</div>
+
+<script>
+// 水龙头列表来自 config.php（经 /api/config），加网络或换水龙头只改配置
+document.addEventListener('netchange', e=>{
+  $('faucets').innerHTML = NETS.map(n=>`
+    <div class="faucet${n.key===e.detail.key?' current':''}">
+      <div><b>${esc(n.label)}</b> <span class="hint">${esc(n.chain)} · 领 ${esc(n.native)}</span></div>
+      <a href="${esc(n.faucet)}" target="_blank" rel="noopener">${esc(n.faucet)}</a>
+    </div>`).join('');
+
+  // 代币合约地址表：每个网络一行原生币 + 一行示例代币
+  const rows = NETS.map(n=>{
+    const hl = n.key===e.detail.key ? ' class="current"' : '';
+    return `
+      <tr${hl}><td rowspan="2"><b>${esc(n.label)}</b><div class="hint">chainId ${n.chainId}</div></td>
+        <td><b>${esc(n.native)}</b> <span class="hint">原生币</span></td>
+        <td class="hint">（无合约地址）</td><td></td></tr>
+      <tr${hl}>
+        <td><b>${esc(n.tokenSymbol)}</b> <span class="hint">ERC20</span></td>
+        <td class="mono">${esc(n.token)}</td>
+        <td class="nowrap"><button class="ghost" onclick="copyText('${esc(n.token)}', this)">复制</button>
+          <a href="${esc(n.explorer)}/token/${esc(n.token)}" target="_blank" rel="noopener">浏览器</a></td></tr>`;
+  }).join('');
+  $('tokens').innerHTML = `<thead><tr><th>网络</th><th>币</th><th>合约地址</th><th></th></tr></thead><tbody>${rows}</tbody>`;
+});
+</script>

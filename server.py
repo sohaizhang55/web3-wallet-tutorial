@@ -44,6 +44,7 @@ ROUTES = {
     "/sign":      ("sign.html",      "签名登录",         "off"),
     "/balance":   ("balance.html",   "查余额",           "net"),
     "/logs":      ("logs.html",      "Logs",             "net"),
+    "/subscribe": ("subscribe.html", "实时订阅",          "net"),
     "/send":      ("send.html",      "转账",             "net"),
 }
 

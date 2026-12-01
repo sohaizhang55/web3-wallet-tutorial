@@ -193,6 +193,8 @@ try {
                     'native'       => $n['native_symbol'],
                     'explorer'     => $n['explorer'],
                     'faucet'       => $n['faucet'],
+                    // ws 地址给前端用来做 eth_subscribe（公共节点、无 key 才这样直接给）
+                    'ws'           => $n['ws_url'] ?? '',
                     'token'        => $n['demo_erc20'],
                     'tokenSymbol'  => $n['demo_symbol'],
                     'lookback'     => $n['lookback'],

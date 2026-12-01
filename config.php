@@ -16,6 +16,10 @@ return [
             'chain'         => 'Ethereum 测试网',
             // 节点 JSON-RPC 地址。公共节点，不用注册 key。
             'rpc_url'       => 'https://ethereum-sepolia-rpc.publicnode.com',
+            // WebSocket 地址：eth_subscribe（实时推送）只能走 ws，不能走 http。
+            // 这个会发给前端（浏览器自己连 ws 才能实时收），因为是公共节点、不带 key 所以无妨；
+            // 若节点带 API key，就不能这样暴露，要用后端代理。
+            'ws_url'        => 'wss://ethereum-sepolia-rpc.publicnode.com',
             // 链 ID，签名时带上防跨链重放。ETH 主网 = 1
             'chain_id'      => 11155111,
             'native_symbol' => 'ETH',                    // 原生币（付 gas 的币）
@@ -34,6 +38,7 @@ return [
             'label'         => 'BSC Testnet',
             'chain'         => 'BNB Smart Chain 测试网',
             'rpc_url'       => 'https://bsc-testnet-rpc.publicnode.com',
+            'ws_url'        => 'wss://bsc-testnet-rpc.publicnode.com',
             'chain_id'      => 97,                       // BSC 主网 = 56
             'native_symbol' => 'tBNB',
             'explorer'      => 'https://testnet.bscscan.com',

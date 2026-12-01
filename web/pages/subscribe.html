@@ -1,0 +1,151 @@
+<div class="card">
+  <h2>实时订阅 <span class="tag net" data-net="label"></span></h2>
+  <p class="desc">
+    和「Logs」页不同：Logs 是 <b>eth_getLogs</b>，查一段<b>历史</b>，查完就断；这里是 <b>eth_subscribe</b>，
+    开一条 WebSocket 长连接，节点有新东西就<b>主动推</b>给你，不用反复轮询。
+    浏览器直接连节点的 ws（<span class="mono" id="wsurl"></span>），收到就显示。
+  </p>
+  <div class="row">
+    <select id="mode" style="min-width:260px">
+      <option value="newHeads">newHeads — 新区块头</option>
+      <option value="token" id="optToken">logs — 示例代币的 Transfer</option>
+      <option value="all">logs — 全网所有 Transfer（很热闹）</option>
+    </select>
+    <button id="subBtn" onclick="toggleSub()">开始订阅</button>
+    <button class="ghost" onclick="clearFeed()">清空</button>
+  </div>
+  <div class="hint" id="status">未连接</div>
+  <div class="out" id="subMeta"></div>
+</div>
+
+<div id="feedWrap" class="card" style="display:none">
+  <h2>实时推送 <span class="hint" id="count"></span></h2>
+  <div class="tbl-wrap"><table class="tbl" id="feed"></table></div>
+</div>
+
+<script>
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+let ws = null, subId = null, reqId = 1, nMsg = 0;
+
+function setStatus(txt, cls=''){ const e=$('status'); e.className='hint '+cls; e.innerHTML=txt; }
+function topicAddr(t){ return '0x'+t.slice(26); }
+function short(a){ return a.slice(0,10)+'…'+a.slice(-6); }
+function hx(h){ return BigInt(h); }
+
+// Transfer 的 value 在 data 里；示例代币 18 位小数，全网模式不知道小数位就给原始整数
+function fmtValue(dataHex, decimals){
+  const v = dataHex && dataHex !== '0x' ? BigInt(dataHex) : 0n;
+  if(decimals == null) return v.toString()+' (原始整数)';
+  const base = 10n ** BigInt(decimals);
+  const whole = v / base, frac = (v % base).toString().padStart(decimals,'0').replace(/0+$/,'');
+  return whole.toString() + (frac ? '.'+frac : '');
+}
+
+function rowNewHead(p){
+  const num = Number(hx(p.number)), ts = Number(hx(p.timestamp));
+  const gas = p.gasUsed && p.gasLimit ? Math.round(Number(hx(p.gasUsed))/Number(hx(p.gasLimit))*100) : '?';
+  return `<tr>
+    <td class="nowrap">#${num}</td>
+    <td class="mono" title="${esc(p.hash)}">${esc(short(p.hash))}</td>
+    <td class="nowrap">${new Date(ts*1000).toLocaleTimeString()}</td>
+    <td class="nowrap">gas ${gas}%</td>
+    <td><a href="${esc(net.explorer)}/block/${num}" target="_blank" rel="noopener">查看</a></td></tr>`;
+}
+
+function rowLog(p){
+  const from = topicAddr(p.topics[1]||'0x'.padEnd(66,'0'));
+  const to   = topicAddr(p.topics[2]||'0x'.padEnd(66,'0'));
+  const isDemo = p.address.toLowerCase() === (net.token||'').toLowerCase();
+  const val = fmtValue(p.data, isDemo ? 18 : null);
+  const sym = isDemo ? ' '+esc(net.tokenSymbol) : '';
+  return `<tr>
+    <td class="mono" title="${esc(p.address)}">${isDemo?'<b>'+esc(net.tokenSymbol)+'</b>':esc(short(p.address))}</td>
+    <td class="mono">${esc(short(from))}</td>
+    <td class="mono">${esc(short(to))}</td>
+    <td class="nowrap">${esc(val)}${sym}</td>
+    <td><a href="${esc(net.explorer)}/tx/${esc(p.transactionHash)}" target="_blank" rel="noopener">查看</a></td></tr>`;
+}
+
+function header(mode){
+  return mode === 'newHeads'
+    ? '<thead><tr><th>区块</th><th>哈希</th><th>时间</th><th>占用</th><th></th></tr></thead>'
+    : '<thead><tr><th>合约</th><th>从</th><th>到</th><th>数量</th><th></th></tr></thead>';
+}
+
+function pushRow(html){
+  const tb = $('feed').querySelector('tbody');
+  tb.insertAdjacentHTML('afterbegin', html);
+  while(tb.children.length > 50) tb.lastElementChild.remove(); // 只留最近 50 条
+  $('count').textContent = `已收到 ${nMsg} 条`;
+}
+
+function params(mode){
+  if(mode === 'newHeads') return ['newHeads'];
+  if(mode === 'token')    return ['logs', {address: net.token, topics:[TRANSFER_TOPIC]}];
+  return ['logs', {topics:[TRANSFER_TOPIC]}];
+}
+
+function toggleSub(){ ws ? stopSub() : startSub(); }
+
+function startSub(){
+  if(!net || !net.ws) return setStatus('这个网络没配置 ws 地址', 'err');
+  const mode = $('mode').value;
+  nMsg = 0;
+  $('feed').innerHTML = header(mode) + '<tbody></tbody>';
+  $('feedWrap').style.display = '';
+  $('count').textContent = '';
+  setStatus('连接中…');
+  $('subBtn').textContent = '停止订阅';
+
+  ws = new WebSocket(net.ws);
+  const myNet = net.key;
+
+  ws.onopen = () => {
+    const req = {jsonrpc:'2.0', id: reqId++, method:'eth_subscribe', params: params(mode)};
+    ws.send(JSON.stringify(req));
+    show('subMeta', `<span class="k">ws</span> ${esc(net.ws)}\n<span class="k">发送</span> ${esc(JSON.stringify(req))}`, '');
+  };
+
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if(msg.id && msg.result && typeof msg.result === 'string'){      // 订阅成功，拿到订阅 id
+      subId = msg.result;
+      setStatus(`● 已订阅（${esc(mode)}），等待推送…`, 'ok');
+      $('subMeta').innerHTML += `\n<span class="k">订阅 id</span> ${esc(subId)}`;
+      return;
+    }
+    if(msg.method === 'eth_subscription'){                            // 节点主动推送
+      const p = msg.params.result;
+      nMsg++;
+      pushRow(mode === 'newHeads' ? rowNewHead(p) : rowLog(p));
+      setStatus(`● 实时接收中（${esc(mode)}）`, 'ok');
+    }
+  };
+
+  ws.onclose = () => { if(net && net.key===myNet) setStatus('连接已关闭', 'warn'); resetBtn(); };
+  ws.onerror = () => setStatus('WebSocket 出错（节点可能限制了浏览器直连，或网络问题）', 'err');
+}
+
+function stopSub(){
+  if(ws){
+    try{ if(subId && ws.readyState===1) ws.send(JSON.stringify({jsonrpc:'2.0',id:reqId++,method:'eth_unsubscribe',params:[subId]})); }catch(e){}
+    try{ ws.close(); }catch(e){}
+  }
+  ws = null; subId = null;
+  setStatus('已停止', '');
+  resetBtn();
+}
+
+function resetBtn(){ ws = null; $('subBtn').textContent = '开始订阅'; }
+function clearFeed(){ const tb=$('feed').querySelector('tbody'); if(tb) tb.innerHTML=''; nMsg=0; $('count').textContent=''; }
+
+// 换网络 / 离开页面就断开，别让旧连接挂着
+document.addEventListener('netchange', ()=>{
+  if(ws) stopSub();
+  if(net){
+    $('optToken').textContent = `logs — 示例代币（${net.tokenSymbol}）的 Transfer`;
+    $('wsurl').textContent = net.ws || '（这个网络没配 ws）';
+  }
+});
+window.addEventListener('beforeunload', ()=>{ if(ws){ try{ws.close();}catch(e){} } });
+</script>

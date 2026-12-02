@@ -1,0 +1,140 @@
+<div class="card">
+  <h2>EIP-7702 代付 gas <span class="tag net" data-net="label"></span></h2>
+  <p class="desc">
+    代付把三件事拆给<b>三个不同账户</b>:<b>授权方 A</b>(当前钱包)签名并执行动作、<b>收款方 B</b> 收钱、<b>代付方 C</b> 出 gas。
+    重点:A <b>没有原生币也能做事</b>——它只签名,gas 全由 C 付。上链后 A 一分
+    <span data-net="native"></span> 没花,账户却执行了转账。
+  </p>
+  <div class="out show"><span class="k">授权方 A</span>（当前钱包）链下签 2 次:① 授权（委托到执行器）② 清单（转给谁）。不花 gas;转账花 A 自己的币。
+<span class="k">收款方 B</span> 就是下面「调用清单」里的目标地址,不签名、不做事。
+<span class="k">代付方 C</span> 出 gas、签外层交易、广播(下面选)。可以是跟 A、B 无关的任意账户——现实里的「中继商」。
+<span class="warn">安全</span> 委托和清单都只能 A 签,链上 ecrecover 验出来必须 == A;C 改任何一笔 → A 签名失效 → 整笔 revert,C 动不了内容。
+<span class="k">验签执行器</span> <span id="sExec" class="mono"></span></div>
+  <div class="hint" id="sNoExec" hidden>⚠ 当前网络还没部署代付执行器。用 <span class="mono">scripts/deploy_batch.php &lt;net&gt; &lt;钱包&gt; --sponsor</span> 部署。</div>
+</div>
+
+<div class="card">
+  <h2>选代付方 C</h2>
+  <div class="row">
+    <label class="hint" style="margin:0">授权方 A = 上方「当前钱包」(它签名、被委托、花自己的币)</label>
+  </div>
+  <div class="row">
+    <label>代付方 C</label>
+    <select id="payer" style="min-width:320px"></select>
+    <span class="hint" style="margin:0">C 出 gas(要有 <span data-net="native"></span>);A、B 都不用</span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>A 要执行的调用清单</h2>
+  <p class="desc">A 用它<b>自己余额</b>里的币执行(gas 才是 C 付的)。每笔:<b>目标地址 = 收款方 B</b> + 金额(可空)+ 可选 data。默认一笔小额转账。</p>
+  <datalist id="sWalletList"></datalist>
+  <div id="sCalls"></div>
+  <div class="row">
+    <button class="ghost" onclick="sAddRow()">+ 加一笔</button>
+    <button id="sRunBtn" onclick="runSponsor()">A 签名 · C 代付广播</button>
+  </div>
+  <div class="out" id="outSponsor"></div>
+</div>
+
+<div class="card">
+  <h2>谁签什么 · 谁付钱</h2>
+  <div class="out show"><span class="k">A 签 2 次（链下，不花 gas）</span>
+   ① 授权：keccak256(0x05 ‖ rlp[chainId, 执行器, A的账户nonce]) —— 把 A 委托到执行器。
+      代付模式 auth.nonce = A 当前账户 nonce（A 不是发送方，不 +1；自付版才 +1）。
+   ② 清单：D = keccak256(chainId ‖ nonce ‖ keccak256(调用清单)) —— 绑定「到底转给谁、转多少」。
+<span class="k">C 签 1 次（付 gas）</span> 外层 type-4 交易：把 A 的两个签名 + 清单打包，nonce 用 C 的、to = A，C 付 gas 并广播。
+<span class="k">B（收款方）</span> 只是清单里的目标地址，不签名、不做事。
+<span class="warn">委托和清单为什么非 A 签不可</span> 链上 ecrecover 验出来必须 == A。C 拿自己私钥签 → recover 出来是 C 不是 A，设不到 A 头上，也动不了清单。
+<span class="warn">防重放</span> 执行器 storage[0] 存「下一个可用 nonce」；A 每签一批用一个，C 无法重复提交同一份签名。</div>
+</div>
+
+<script>
+function sAddRow(to='', amt='', data=''){
+  const div = document.createElement('div');
+  div.className = 'scallrow row';
+  div.innerHTML = `
+    <input class="sbto" placeholder="目标地址 0x..." list="sWalletList" value="${esc(to)}">
+    <input class="sbamt" placeholder="金额(可空)" style="max-width:120px" value="${esc(amt)}">
+    <input class="sbdata" placeholder="data 0x(调合约才填)" value="${esc(data)}">
+    <button class="ghost" onclick="this.parentElement.remove()" title="删除这笔">×</button>`;
+  $('sCalls').appendChild(div);
+}
+
+function sCollect(){
+  const calls = [];
+  for(const r of document.querySelectorAll('.scallrow')){
+    const to=r.querySelector('.sbto').value.trim();
+    const amt=r.querySelector('.sbamt').value.trim();
+    const data=r.querySelector('.sbdata').value.trim();
+    if(!to && !amt && !data) continue;
+    calls.push({to, amount:amt, data});
+  }
+  return calls;
+}
+
+async function nativeBal(addr){
+  try{ const b = await api('balance','address='+addr); return b.native.balance; }catch(e){ return null; }
+}
+
+async function runSponsor(){
+  const A = cur(); if(!A) return show('outSponsor','请先在上方选「当前钱包」作为授权方 A','err');
+  if(!net.sponsor) return show('outSponsor','当前网络没有部署代付执行器','err');
+  const C = $('payer').value;
+  if(!C) return show('outSponsor','请选代付方 C','err');
+  if(A.toLowerCase()===C.toLowerCase()) return show('outSponsor','A 和 C 要是两个不同钱包,才体现「代付」','err');
+  const calls = sCollect();
+  if(!calls.length) return show('outSponsor','至少填一笔调用','err');
+
+  $('sRunBtn').disabled = true;
+  show('outSponsor','读取 A / C 余额快照 → A 签名 → C 出 gas 广播中…');
+  const a0 = await nativeBal(A), c0 = await nativeBal(C);
+  try{
+    const j = await post('sponsor_execute', {authorizer:A, payer:C, calls});
+    const head = `<span class="ok">✅ 已广播（C 代付）</span>
+<span class="k">授权方 A</span> ${esc(j.authorizer)} <span class="hint">(签名、被委托、花自己的币，不出 gas)</span>
+<span class="k">代付方 C</span> ${esc(j.payer)} <span class="hint">(出 gas、发交易)</span>
+<span class="k">执行器</span> ${esc(j.executor)}  <span class="k">意图 nonce</span> ${j.intentNonce}  <span class="k">v</span> ${j.v}
+<span class="k">txid</span> ${esc(j.txid)} <a href="${esc(j.url)}" target="_blank" rel="noopener">浏览器</a>`;
+    show('outSponsor', head+'\n\n等待上链…', 'ok');
+    pollSponsor(j.txid, head, A, C, a0, c0);
+  }catch(e){
+    show('outSponsor', `❌ ${esc(e.message)}\n\n常见:C 在 ${esc(net.label)} 上没有 ${esc(net.native)} 付 gas;或某笔调用会 revert。`,'err');
+  }finally{ $('sRunBtn').disabled = false; }
+}
+
+async function pollSponsor(txid, head, A, C, a0, c0, n=0){
+  try{
+    const r = await api('receipt','txid='+txid);
+    if(r.pending){
+      if(n>=25) return show('outSponsor', head+'\n<span class="warn">还没查到回执,去浏览器看。</span>','warn');
+      return setTimeout(()=>pollSponsor(txid,head,A,C,a0,c0,n+1), 2000);
+    }
+    let tail = `\n<span class="${r.status?'ok':'err'}">${r.status?'✅ 已上链':'❌ 执行失败(整体回滚)'}</span>  区块 #${r.block}  gasUsed ${r.gasUsed}`;
+    if(r.status){
+      const a1 = await nativeBal(A), c1 = await nativeBal(C);
+      const code = await api('code','address='+A);
+      const dA = (a0!=null&&a1!=null) ? (Number(a1)-Number(a0)) : null;
+      const dC = (c0!=null&&c1!=null) ? (Number(c1)-Number(c0)) : null;
+      tail += `\n<span class="k">A 余额变化</span> ${dA!=null?dA.toPrecision(6):'?'} ${esc(net.native)} <span class="hint">(= 转账额,不含 gas)</span>`;
+      tail += `\n<span class="k">C 余额变化</span> ${dC!=null?dC.toPrecision(6):'?'} ${esc(net.native)} <span class="hint">(= gas 费,C 付的)</span>`;
+      tail += `\n<span class="k">A 的 code</span> ${esc(code.code)} <span class="hint">(${code.delegated?'已挂委托标志':'未委托'})</span>`;
+    }
+    show('outSponsor', head+tail, r.status?'ok':'err');
+  }catch(e){ show('outSponsor', head+'\n❌ 查回执失败:'+esc(e.message),'err'); }
+}
+
+document.addEventListener('netchange', async ()=>{
+  $('sExec').textContent = net.sponsor || '(本网络未部署)';
+  $('sNoExec').hidden = !!net.sponsor;
+  $('sRunBtn').disabled = !net.sponsor;
+  try{
+    const {wallets} = await api('wallets');
+    $('sWalletList').innerHTML = wallets.map(w=>`<option value="${w.address}">`).join('');
+    $('payer').innerHTML = wallets.map(w=>`<option value="${w.address}">${(w.hd?'[HD] ':'')+w.address}</option>`).join('');
+    if(!document.querySelector('.scallrow')){
+      sAddRow(wallets[0]?wallets[0].address:'', '0.000001', '');
+    }
+  }catch(e){ if(!document.querySelector('.scallrow')) sAddRow(); }
+});
+</script>

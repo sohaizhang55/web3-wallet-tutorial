@@ -46,6 +46,9 @@ ROUTES = {
     "/logs":      ("logs.html",      "Logs",             "net"),
     "/subscribe": ("subscribe.html", "实时订阅",          "net"),
     "/send":      ("send.html",      "转账",             "net"),
+    "/eip7702":   ("eip7702.html",   "7702 委托",         "net"),
+    "/batch":     ("batch.html",     "7702 批量执行",      "net"),
+    "/sponsor":   ("sponsor.html",   "7702 代付 gas",      "net"),
 }
 
 API_ACTION = re.compile(r"^/api/([a-z_]+)$")

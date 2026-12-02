@@ -25,6 +25,14 @@
     <span id="walletCount" class="hint" style="margin:0"></span>
   </div>
 
+  <div class="bar" style="flex-wrap:wrap">
+    <label>代币</label>
+    <span id="tokenChips" class="hint" style="margin:0">—</span>
+    <span class="hint" style="margin:0">｜复制地址后粘到各页「代币合约地址」框；留空=转原生币</span>
+  </div>
+  <!-- 全局代币候选：任何「代币合约地址」输入框加 list="tokenList" 就能下拉选，不用回总览 -->
+  <datalist id="tokenList"></datalist>
+
 {{content}}
 </div>
 </body>

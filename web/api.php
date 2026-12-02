@@ -26,6 +26,8 @@ use App\Signer;
 use App\Signature;
 use App\Hd;
 use App\Num;
+use App\Eip7702;
+use App\Batch;
 
 $config = require __DIR__ . '/../config.php';
 
@@ -195,8 +197,14 @@ try {
                     'faucet'       => $n['faucet'],
                     // ws 地址给前端用来做 eth_subscribe（公共节点、无 key 才这样直接给）
                     'ws'           => $n['ws_url'] ?? '',
+                    // 7702 批量执行器地址（没部署就是空串，前端据此提示）
+                    'batch'        => $n['batch_executor'] ?? '',
+                    // 7702 代付 gas（验签）执行器地址
+                    'sponsor'      => $n['sponsor_executor'] ?? '',
                     'token'        => $n['demo_erc20'],
                     'tokenSymbol'  => $n['demo_symbol'],
+                    // 参考代币表：原生币之外的常用 ERC20（首页展示 + 转账可直接 copy 地址）
+                    'tokens'       => $n['tokens'] ?? [],
                     'lookback'     => $n['lookback'],
                     'maxLookback'  => $n['max_lookback'],
                 ];
@@ -407,6 +415,242 @@ try {
                 'to'    => $to,
                 'network' => $net['label'],
                 'url'   => $net['explorer'] . '/tx/' . $txid,
+            ]);
+        }
+
+        // ---- EIP-7702：看某地址的 code（是否已委托，委托给谁） ----
+        case 'code': {
+            $net  = network($config);
+            $addr = cleanAddress($_GET['address'] ?? null);
+            $rpc  = new Rpc($net['rpc_url']);
+            $code = $rpc->getCode($addr);
+            // 委托标志：0xef0100 + 20 字节目标地址
+            $delegated = preg_match('/^0xef0100[0-9a-fA-F]{40}$/', $code) === 1;
+            ok([
+                'address'   => $addr,
+                'code'      => $code,
+                'delegated' => $delegated,
+                'target'    => $delegated ? Wallet::toChecksumAddress('0x' . substr($code, 8)) : null,
+                'codeUrl'   => $net['explorer'] . '/address/' . $addr,
+            ]);
+        }
+
+        // ---- EIP-7702：设置 / 撤销委托（自付 gas 的 type-4 交易） ----
+        case 'set_code': {
+            $net  = network($config);
+            $in   = body();
+            $w    = loadWallet($config, $in['address'] ?? null);   // 授权账户 = 发送方（自付 gas）
+            $clear = !empty($in['clear']);
+            $target = $clear ? Eip7702::EMPTY_DELEGATE : cleanAddress($in['target'] ?? null);
+
+            $rpc     = new Rpc($net['rpc_url']);
+            $chainId = (int) $net['chain_id'];
+            $e       = new Eip7702();
+
+            // 自付 gas：交易 nonce = 当前 nonce；授权 nonce = 当前 nonce + 1（交易会先把自己的 nonce +1）
+            $nonce = $rpc->getTransactionCount($w['address']);
+            $auth  = $e->signAuthorization($chainId, $target, $nonce + 1, $w['privateKey']);
+
+            // 费用：用建议 gasPrice；maxFee 给点余量
+            $gp          = gmp_init(Num::strip0x($rpc->gasPrice()), 16);
+            $maxPriority = '0x' . gmp_strval($gp, 16);
+            $maxFee      = '0x' . gmp_strval(gmp_mul($gp, 3), 16);
+
+            // 外层调用是走个过场（type-4 必须有 to）：指向一个中性地址、不带币、不带 data。
+            // 这笔交易真正起作用的是授权，它和外层调用互相独立。
+            $fields = [
+                'nonce'          => Num::decToHex((string) $nonce),
+                'maxPriorityFee' => $maxPriority,
+                'maxFee'         => $maxFee,
+                'gas'            => '0x186a0', // 100000，够设一个委托
+                'to'            => '0x000000000000000000000000000000000000dEaD',
+                'value'         => '0x0',
+                'data'          => '0x',
+            ];
+            $tx   = $e->buildSetCodeTx($chainId, $fields, [$auth], $w['privateKey']);
+            $txid = $rpc->sendRawTransaction($tx['raw']);
+
+            ok([
+                'network'  => $net['label'],
+                'clear'    => $clear,
+                'txid'     => $txid,
+                'url'      => $net['explorer'] . '/tx/' . $txid,
+                'account'  => $w['address'],
+                'target'   => $target,
+                'authorization' => $auth,
+                'rawTx'    => $tx['raw'],
+                'rawBytes' => (strlen(Num::strip0x($tx['raw']))) / 2,
+            ]);
+        }
+
+        // ---- EIP-7702：委托到批量执行器 + 一笔里批量执行多笔调用（自付 gas）----
+        case 'batch_execute': {
+            $net = network($config);
+            $executor = trim((string) ($net['batch_executor'] ?? ''));
+            if ($executor === '') {
+                fail("当前网络（{$net['label']}）还没部署批量执行器。用 scripts/deploy_batch.php 部署后把地址填进 config.php 的 batch_executor。", 400);
+            }
+
+            $in = body();
+            $w  = loadWallet($config, $in['address'] ?? null); // 授权账户 = 发送方（自付 gas）
+            $raw = $in['calls'] ?? null;
+            if (!is_array($raw) || !$raw) {
+                fail('calls 不能为空：至少给一笔 {to, amount} 或 {to, data}');
+            }
+
+            // 每笔：to 必填；amount（原生币，十进制）转成 wei 当 value；data 可选（调合约用）
+            $calls = [];
+            foreach ($raw as $i => $c) {
+                $to     = cleanAddress($c['to'] ?? null);
+                $amount = trim((string) ($c['amount'] ?? ''));
+                if ($amount !== '' && !preg_match('/^\d+(\.\d+)?$/', $amount)) {
+                    fail("第 {$i} 笔金额格式不对: {$amount}");
+                }
+                $valueWei = $amount === '' ? '0' : Num::toUnits($amount, 18);
+                $data = trim((string) ($c['data'] ?? ''));
+                $calls[] = ['to' => $to, 'value' => $valueWei, 'data' => $data === '' ? '' : $data];
+            }
+
+            $calldata = Batch::packCalls($calls); // 打包成执行器认得的 calldata
+
+            $rpc     = new Rpc($net['rpc_url']);
+            $chainId = (int) $net['chain_id'];
+            $e       = new Eip7702();
+
+            // 自付 gas：交易 nonce = 当前 nonce；授权 nonce = 当前 nonce + 1
+            $nonce = $rpc->getTransactionCount($w['address']);
+            $auth  = $e->signAuthorization($chainId, $executor, $nonce + 1, $w['privateKey']);
+
+            $gp          = gmp_init(Num::strip0x($rpc->gasPrice()), 16);
+            $maxPriority = '0x' . gmp_strval($gp, 16);
+            $maxFee      = '0x' . gmp_strval(gmp_mul($gp, 3), 16);
+
+            // gas 上限：给足余量（基础 + 每笔调用），实测 2 笔约 10 万
+            $gasLimit = 80000 + 60000 * count($calls);
+
+            // 关键：to = 自己。调用自己 → 账户跑委托上去的执行器代码 → 依次执行 calls。
+            $fields = [
+                'nonce'          => Num::decToHex((string) $nonce),
+                'maxPriorityFee' => $maxPriority,
+                'maxFee'         => $maxFee,
+                'gas'            => Num::decToHex((string) $gasLimit),
+                'to'             => $w['address'],   // 调用自己
+                'value'          => '0x0',           // 外层不带币；币从本账户余额经执行器转出
+                'data'           => $calldata,
+            ];
+            $tx   = $e->buildSetCodeTx($chainId, $fields, [$auth], $w['privateKey']);
+            $txid = $rpc->sendRawTransaction($tx['raw']);
+
+            ok([
+                'network'       => $net['label'],
+                'txid'          => $txid,
+                'url'           => $net['explorer'] . '/tx/' . $txid,
+                'account'       => $w['address'],
+                'executor'      => $executor,
+                'calls'         => $calls,
+                'calldata'      => $calldata,
+                'authorization' => $auth,
+                'rawBytes'      => strlen(Num::strip0x($tx['raw'])) / 2,
+            ]);
+        }
+
+        // ---- EIP-7702 代付 gas：A 签授权+意图（花自己的币），C 出 gas 发交易；收款方 B 只是清单里的地址 ----
+        case 'sponsor_execute': {
+            $net = network($config);
+            $executor = trim((string) ($net['sponsor_executor'] ?? ''));
+            if ($executor === '') {
+                fail("当前网络（{$net['label']}）还没部署代付执行器。用 scripts/deploy_batch.php <net> <钱包> --sponsor 部署。", 400);
+            }
+
+            $in = body();
+            // authorizer = A（签名、被委托、花自己的币，但不出 gas）；payer = C（出 gas、发交易）
+            $wA = loadWallet($config, $in['authorizer'] ?? null);
+            $wC = loadWallet($config, $in['payer'] ?? null);
+            if (strtolower($wA['address']) === strtolower($wC['address'])) {
+                fail('授权方 A 和代付方 C 要选两个不同的钱包，才能体现「代付」');
+            }
+            $raw = $in['calls'] ?? null;
+            if (!is_array($raw) || !$raw) {
+                fail('calls 不能为空');
+            }
+
+            $calls = [];
+            foreach ($raw as $i => $c) {
+                $to     = cleanAddress($c['to'] ?? null);
+                $amount = trim((string) ($c['amount'] ?? ''));
+                if ($amount !== '' && !preg_match('/^\d+(\.\d+)?$/', $amount)) {
+                    fail("第 {$i} 笔金额格式不对: {$amount}");
+                }
+                $valueWei = $amount === '' ? '0' : Num::toUnits($amount, 18);
+                $data = trim((string) ($c['data'] ?? ''));
+                $calls[] = ['to' => $to, 'value' => $valueWei, 'data' => $data === '' ? '' : $data];
+            }
+
+            $rpc      = new Rpc($net['rpc_url']);
+            $chainId  = (int) $net['chain_id'];
+            $e        = new Eip7702();
+            $calldata = Batch::packCalls($calls); // callsBlob
+
+            // A 的意图 nonce = A 在执行器下的 storage[0]（防重放）
+            $store0 = $rpc->getStorageAt($wA['address'], '0x0');
+            $intentNonce = (int) gmp_strval(gmp_init(Num::strip0x($store0) ?: '0', 16), 10);
+
+            // A 签「调用清单摘要」：D = keccak256(chainId ‖ nonce ‖ keccak(callsBlob))
+            $digest = Batch::digest($chainId, $intentNonce, $calldata);
+            $sig    = $e->signDigest($digest, $wA['privateKey']); // ['r','s','v'=27/28]
+            $data   = Batch::packSponsored($sig['r'], $sig['s'], $sig['v'], $intentNonce, $calldata);
+
+            // A 的 7702 授权：代付模式 → auth.nonce = A 当前账户 nonce（A 不是发送方，不 +1）
+            $aAcctNonce = $rpc->getTransactionCount($wA['address']);
+            $auth = $e->signAuthorization($chainId, $executor, $aAcctNonce, $wA['privateKey']);
+
+            // C 发交易、出 gas：nonce 用 C 的，to = A
+            $gp          = gmp_init(Num::strip0x($rpc->gasPrice()), 16);
+            $gasLimit    = 120000 + 60000 * count($calls);
+            $fields = [
+                'nonce'          => Num::decToHex((string) $rpc->getTransactionCount($wC['address'])),
+                'maxPriorityFee' => '0x' . gmp_strval($gp, 16),
+                'maxFee'         => '0x' . gmp_strval(gmp_mul($gp, 3), 16),
+                'gas'            => Num::decToHex((string) $gasLimit),
+                'to'             => $wA['address'],   // 调用 A（A 的账户会跑委托上去的执行器）
+                'value'          => '0x0',
+                'data'           => $data,
+            ];
+            $tx   = $e->buildSetCodeTx($chainId, $fields, [$auth], $wC['privateKey']); // C 签名付 gas
+            $txid = $rpc->sendRawTransaction($tx['raw']);
+
+            ok([
+                'network'       => $net['label'],
+                'txid'          => $txid,
+                'url'           => $net['explorer'] . '/tx/' . $txid,
+                'authorizer'    => $wA['address'],
+                'payer'         => $wC['address'],
+                'executor'      => $executor,
+                'calls'         => $calls,
+                'intentNonce'   => $intentNonce,
+                'digest'        => $digest,
+                'v'             => $sig['v'],
+                'authorization' => $auth,
+                'rawBytes'      => strlen(Num::strip0x($tx['raw'])) / 2,
+            ]);
+        }
+
+        // ---- 交易回执（给前端轮询用）----
+        case 'receipt': {
+            $net  = network($config);
+            $txid = trim((string) ($_GET['txid'] ?? ''));
+            if (!preg_match('/^0x[0-9a-fA-F]{64}$/', $txid)) {
+                fail("txid 格式不对: {$txid}");
+            }
+            $r = (new Rpc($net['rpc_url']))->getTransactionReceipt($txid);
+            if (!$r) {
+                ok(['pending' => true]);
+            }
+            ok([
+                'pending' => false,
+                'status'  => hexdec($r['status']) === 1,
+                'block'   => hexdec($r['blockNumber']),
+                'gasUsed' => hexdec($r['gasUsed']),
             ]);
         }
 

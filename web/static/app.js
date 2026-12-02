@@ -75,7 +75,23 @@ function setNetwork(key){
   document.querySelectorAll('[data-net]').forEach(e=>{ e.textContent = text[e.dataset.net] ?? ''; });
   document.querySelectorAll('[data-net-href]').forEach(e=>{ e.href = net[e.dataset.netHref] || '#'; });
   document.querySelectorAll('.out.show').forEach(e=>{ e.className='out'; }); // 旧网络的结果清掉，免得看混
+  renderTokenBar();                                                         // 顶部代币栏 + 全局候选，每页都有
   document.dispatchEvent(new CustomEvent('netchange', {detail: net}));
+}
+
+// 全局代币栏 + <datalist id="tokenList">：从 config 的 tokens 填，任何页面都能复制/下拉选，不用回总览
+function renderTokenBar(){
+  const toks = (net && net.tokens) ? net.tokens : [];
+  const chips = $('tokenChips');
+  if(chips){
+    chips.innerHTML = toks.length ? toks.map(t=>{
+      const short = t.address.slice(0,8)+'…'+t.address.slice(-4);
+      return `<span class="mono" title="${esc(t.address)}"><b>${esc(t.symbol)}</b> ${short}</span>`
+           + ` <button class="ghost" onclick="copyText('${esc(t.address)}', this)" title="复制 ${esc(t.symbol)} 合约地址">复制</button>`;
+    }).join(' &nbsp; ') : '（本网络没有配置代币）';
+  }
+  const dl = $('tokenList');
+  if(dl) dl.innerHTML = toks.map(t=>`<option value="${esc(t.address)}">${esc(t.symbol)}</option>`).join('');
 }
 
 // ---------- 钱包（和网络无关：同一地址在所有 EVM 链上通用） ----------

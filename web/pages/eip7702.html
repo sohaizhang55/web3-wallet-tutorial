@@ -1,0 +1,106 @@
+<div class="card">
+  <h2>EIP-7702 委托 <span class="tag net" data-net="label"></span></h2>
+  <p class="desc">
+    7702 让一个普通账户(EOA)<b>临时挂上某个合约的代码</b>。你签一个授权,发一笔 type-4 交易,
+    之后 <span class="mono">eth_getCode(你的地址)</span> 会变成 <span class="mono">0xef0100&lt;合约地址&gt;</span> —— 这就是「委托标志」。
+    这一页只演示机制:设置委托、看 code 变化、再撤销。<b>不转账、不碰资金。</b>
+  </p>
+  <div class="hint" id="need7702">⚠ 需要支持 7702 的链:Sepolia(Pectra)、BSC Testnet(Pascal)。当前钱包要有一点测试币付 gas。</div>
+</div>
+
+<div class="card">
+  <h2>① 当前 code</h2>
+  <p class="desc">普通 EOA 是 <span class="mono">0x</span>;委托后是 <span class="mono">0xef0100…</span>。</p>
+  <button onclick="readCode()">查询当前钱包的 code</button>
+  <div class="out" id="outCode"></div>
+</div>
+
+<div class="card">
+  <h2>② 设置委托</h2>
+  <p class="desc">把当前钱包的代码指向一个合约地址。演示用随便填一个已部署的合约即可(默认填了示例代币地址,只为看到委托标志)。</p>
+  <div class="row">
+    <input id="target" placeholder="委托目标合约地址 0x…">
+    <button id="setBtn" onclick="setCode(false)">签名并设置委托</button>
+  </div>
+  <div class="out" id="outSet"></div>
+</div>
+
+<div class="card">
+  <h2>③ 撤销委托</h2>
+  <p class="desc">把委托目标签成 <span class="mono">0x000…000</span>,code 变回 <span class="mono">0x</span>,账户恢复成普通 EOA。</p>
+  <button id="clearBtn" class="ghost" onclick="setCode(true)">签名并撤销委托</button>
+  <div class="out" id="outClear"></div>
+</div>
+
+<div class="card">
+  <h2>这笔 type-4 交易里有什么</h2>
+  <div class="out show"><span class="k">两层签名:</span>
+  1. authorization(授权元组) = 账户签 keccak256(0x05 ‖ rlp[chainId, 目标合约, nonce])
+     —— 它决定「把谁的代码指向哪」,和外层调用无关,独立生效。
+  2. type-4 交易(0x04) = 携带 authorization,由「发送方」签名并付 gas。
+     本页里发送方 = 授权账户自己(自付 gas);到了「代付」那步,发送方会换成别人。
+
+<span class="k">nonce 的坑:</span>自付 gas 时,这一笔会同时消耗「交易 nonce」和「授权 nonce」,
+  所以账户 nonce 一次 +2。授权里的 nonce 要填「当前 nonce + 1」。后端已处理。
+
+<span class="warn">安全:</span>签 7702 授权 = 把你账户的控制权交给那个合约的代码。
+  指向恶意合约 = 它能动用你账户里的一切。只给你信任、看过代码的合约签。</div>
+</div>
+
+<script>
+function parseCode(j){
+  if(j.delegated) return `<span class="ok">已委托</span>  <span class="k">code</span> ${esc(j.code)}\n<span class="k">→ 指向合约</span> ${esc(j.target)}`;
+  return `<span class="k">code</span> ${esc(j.code)}  <span class="hint">(普通 EOA,未委托)</span>`;
+}
+
+async function readCode(){
+  const a = cur(); if(!a) return show('outCode','请先选一个钱包','err');
+  show('outCode','查询中…');
+  try{ show('outCode', `<span class="k">地址</span> ${esc(a)}\n` + parseCode(await api('code','address='+a)), 'ok'); }
+  catch(e){ show('outCode','❌ '+esc(e.message),'err'); }
+}
+
+async function setCode(clear){
+  const a = cur(); if(!a) return show(clear?'outClear':'outSet','请先选一个钱包','err');
+  const outId = clear ? 'outClear' : 'outSet';
+  const body = {address:a, clear};
+  if(!clear){
+    const t = $('target').value.trim();
+    if(!/^0x[0-9a-fA-F]{40}$/.test(t)) return show('outSet','请填一个合约地址(0x+40 位)','err');
+    body.target = t;
+  }
+  const btn = clear ? $('clearBtn') : $('setBtn'); btn.disabled = true;
+  show(outId, clear?'签名撤销、广播中…':'签名授权、拼 type-4、广播中…');
+  try{
+    const j = await post('set_code', body);
+    const au = j.authorization;
+    const head = `<span class="ok">✅ 已广播</span>  ${clear?'撤销委托':'设置委托 → '+esc(j.target)}
+<span class="k">授权元组</span> chainId=${au.chainId} nonce=${au.nonce} yParity=${au.yParity}
+           r=${esc(au.r).slice(0,20)}… s=${esc(au.s).slice(0,20)}…
+<span class="k">type-4 交易</span> ${j.rawBytes} 字节
+<span class="k">txid</span> ${esc(j.txid)} <a href="${esc(j.url)}" target="_blank" rel="noopener">浏览器</a>
+`;
+    show(outId, head + '\n等待上链…', 'ok');
+    pollReceipt(j.txid, outId, head, a);
+  }catch(e){ show(outId,'❌ '+esc(e.message),'err'); }
+  finally{ btn.disabled = false; }
+}
+
+async function pollReceipt(txid, outId, head, addr, n=0){
+  try{
+    const r = await api('receipt','txid='+txid);
+    if(r.pending){
+      if(n>=25) return show(outId, head+'\n<span class="warn">还没查到回执,去浏览器看。</span>','warn');
+      return setTimeout(()=>pollReceipt(txid,outId,head,addr,n+1), 2000);
+    }
+    const code = await api('code','address='+addr);
+    show(outId, head + `\n<span class="${r.status?'ok':'err'}">${r.status?'✅ 已上链':'❌ 执行失败'}</span>  区块 #${r.block}  gasUsed ${r.gasUsed}
+<span class="k">现在的 code:</span> ` + parseCode(code), r.status?'ok':'err');
+    // 顺便刷新 ① 的显示
+    show('outCode', `<span class="k">地址</span> ${esc(addr)}\n` + parseCode(code), 'ok');
+  }catch(e){ show(outId, head+'\n❌ 查回执失败:'+esc(e.message),'err'); }
+}
+
+// 默认把委托目标填成示例代币地址(只为演示能看到委托标志)
+document.addEventListener('netchange', ()=>{ if(net) $('target').value = net.token || ''; });
+</script>

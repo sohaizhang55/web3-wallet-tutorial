@@ -1,0 +1,125 @@
+<div class="card">
+  <h2>EIP-7702 批量执行 <span class="tag net" data-net="label"></span></h2>
+  <p class="desc">
+    上一页「7702 委托」只做了「挂代码、看标志」,<b>没有真的运行</b>委托的代码。这一页是真的让账户<b>跑委托代码</b>:
+    你的 EOA 委托到一个<b>批量执行器</b>,然后<b>调用自己</b>(to=自己)并带上一串调用清单,
+    账户就会在<b>一笔交易</b>里依次替你调好几个合约 —— 要么全成功、要么全回滚。
+  </p>
+  <div class="out show"><span class="k">委托目标(执行器)</span> <span id="execAddr" class="mono"></span>
+<span class="k">它只做一件事</span> require(msg.sender==address(this)) 后,按清单依次 call;任何一笔失败就整体 revert。
+<span class="warn">这里 target 性命攸关</span>:账户真的会运行它的代码。换成恶意合约 = 它能动用你账户里的一切。</div>
+  <div class="hint" id="noExec" hidden>⚠ 当前网络还没部署执行器。用 <span class="mono">scripts/deploy_batch.php</span> 部署后填进 config.php 的 batch_executor。</div>
+</div>
+
+<div class="card">
+  <h2>调用清单</h2>
+  <p class="desc">
+    每一笔:<b>目标地址</b> + <b>金额</b>(原生币 <span data-net="native"></span>,从你账户余额里出) + 可选 <b>data</b>(调合约才填,如 ERC20 的 transfer calldata)。
+    默认填了两笔小额转账,演示「一笔交易做两件事」。金额/data 都空的行会被忽略。
+  </p>
+  <datalist id="walletList"></datalist>
+  <div id="calls"></div>
+  <div class="row">
+    <button class="ghost" onclick="addRow()">+ 加一笔</button>
+    <button id="runBtn" onclick="runBatch()">签名并批量执行</button>
+  </div>
+  <div class="out" id="outBatch"></div>
+</div>
+
+<div class="card">
+  <h2>和「7702 委托」那页的区别</h2>
+  <div class="out show"><span class="k">那页(查 code):</span> 外层 to = 死地址,<b>不调用自己</b> → 委托代码不运行,只在链上留下 0xef0100 标志。target 填谁都行。
+<span class="k">这页(批量执行):</span> 外层 to = <b>自己</b>,带 execute 清单 → 账户<b>真的运行</b>委托代码。所以:
+  · 委托目标必须是可信、看过代码的执行器(这里的 require 自检保证只有账户自己能驱动它)。
+  · 一笔交易里的多笔调用<b>原子执行</b>:全成功或全回滚,不会只成一半。
+  · 发完这一笔,你的账户仍挂着委托标志(0xef0100…),可去「7702 委托」页撤销。</div>
+</div>
+
+<script>
+function addRow(to='', amt='', data=''){
+  const div = document.createElement('div');
+  div.className = 'callrow row';
+  div.innerHTML = `
+    <input class="bto" placeholder="目标地址 0x..." list="walletList" value="${esc(to)}">
+    <input class="bamt" placeholder="金额(可空)" style="max-width:120px" value="${esc(amt)}">
+    <input class="bdata" placeholder="data 0x(调合约才填)" value="${esc(data)}">
+    <button class="ghost" onclick="this.parentElement.remove()" title="删除这笔">×</button>`;
+  $('calls').appendChild(div);
+}
+
+function collectCalls(){
+  const rows = [...document.querySelectorAll('.callrow')];
+  const calls = [];
+  for(const r of rows){
+    const to   = r.querySelector('.bto').value.trim();
+    const amt  = r.querySelector('.bamt').value.trim();
+    const data = r.querySelector('.bdata').value.trim();
+    if(!to && !amt && !data) continue;          // 整行空 → 忽略
+    calls.push({to, amount:amt, data});
+  }
+  return calls;
+}
+
+async function runBatch(){
+  const addr = cur(); if(!addr) return show('outBatch','请先选一个钱包(发送方=授权账户,自付 gas)','err');
+  if(!net.batch) return show('outBatch','当前网络没有部署执行器,无法批量执行','err');
+  const calls = collectCalls();
+  if(!calls.length) return show('outBatch','至少填一笔:目标地址 + 金额(或 data)','err');
+
+  $('runBtn').disabled = true;
+  show('outBatch', `签名授权 → 委托到执行器 → 调用自己 execute(${calls.length} 笔) → 广播中…`);
+  try{
+    const j = await post('batch_execute', {address:addr, calls});
+    const head = `<span class="ok">✅ 已广播</span>  一笔交易,${j.calls.length} 笔调用
+<span class="k">账户</span> ${esc(j.account)}  <span class="hint">(委托 → 执行器,并调用自己)</span>
+<span class="k">执行器</span> ${esc(j.executor)}
+<span class="k">calldata</span> ${j.calldata.length/2-1} 字节,整笔交易 ${j.rawBytes} 字节
+<span class="k">txid</span> ${esc(j.txid)} <a href="${esc(j.url)}" target="_blank" rel="noopener">浏览器</a>
+`;
+    show('outBatch', head + '\n等待上链…', 'ok');
+    pollBatch(j.txid, head, j.account, j.calls);
+  }catch(e){
+    show('outBatch', `❌ ${esc(e.message)}\n\n常见原因:账户在 ${esc(net.label)} 上没有 ${esc(net.native)} 付 gas,或某一笔调用会 revert(执行器要求全部成功)。`,'err');
+  }finally{ $('runBtn').disabled = false; }
+}
+
+async function pollBatch(txid, head, account, calls, n=0){
+  try{
+    const r = await api('receipt','txid='+txid);
+    if(r.pending){
+      if(n>=25) return show('outBatch', head+'\n<span class="warn">还没查到回执,去浏览器看。</span>','warn');
+      return setTimeout(()=>pollBatch(txid,head,account,calls,n+1), 2000);
+    }
+    let tail = `\n<span class="${r.status?'ok':'err'}">${r.status?'✅ 已上链,全部执行成功':'❌ 执行失败(整体回滚)'}</span>  区块 #${r.block}  gasUsed ${r.gasUsed}`;
+    if(r.status){
+      // 逐笔读一下收款地址的新余额,直观看到「一笔交易改了多个账户」
+      const code = await api('code','address='+account);
+      tail += `\n<span class="k">账户现在的 code:</span> ${esc(code.code)} <span class="hint">(${code.delegated?'仍挂着委托标志,可去 7702 委托页撤销':'未委托'})</span>`;
+      for(const c of calls){
+        if(c.value && c.value!=='0'){
+          try{ const b = await api('balance','address='+c.to);
+            tail += `\n<span class="k">→ ${esc(c.to.slice(0,10))}…</span> 现有 ${esc(b.native.balance)} ${esc(b.native.symbol)}`;
+          }catch(e){}
+        }
+      }
+    }
+    show('outBatch', head + tail, r.status?'ok':'err');
+  }catch(e){ show('outBatch', head+'\n❌ 查回执失败:'+esc(e.message),'err'); }
+}
+
+// 切换网络:填执行器地址、禁用/启用、拉钱包填 datalist + 预置两笔
+document.addEventListener('netchange', async ()=>{
+  $('execAddr').textContent = net.batch || '(本网络未部署)';
+  $('noExec').hidden = !!net.batch;
+  $('runBtn').disabled = !net.batch;
+  try{
+    const {wallets} = await api('wallets');
+    $('walletList').innerHTML = wallets.map(w=>`<option value="${w.address}">`).join('');
+    if(!document.querySelector('.callrow')){
+      const a = wallets.map(w=>w.address);
+      addRow(a[0]||'', '0.000001', '');
+      addRow(a[1]||'', '0.000001', '');
+    }
+  }catch(e){ if(!document.querySelector('.callrow')){ addRow(); addRow(); } }
+});
+</script>

@@ -103,4 +103,19 @@ class Rpc
     {
         return $this->call('eth_getTransactionReceipt', [$txid]);
     }
+
+    /**
+     * 某地址的代码。普通 EOA 是 '0x'；合约是字节码；
+     * EIP-7702 委托后是 '0xef0100' + 20 字节目标合约地址（委托标志）。
+     */
+    public function getCode(string $addr): string
+    {
+        return $this->call('eth_getCode', [$addr, 'latest']);
+    }
+
+    /** 读某地址某个存储槽（代付执行器用它存防重放 nonce，槽位 0） */
+    public function getStorageAt(string $addr, string $slotHex): string
+    {
+        return $this->call('eth_getStorageAt', [$addr, $slotHex, 'latest']);
+    }
 }

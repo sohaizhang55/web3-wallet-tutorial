@@ -4,7 +4,7 @@
     topic0 = keccak256(事件签名)，topic1~3 = 事件里标了 <span class="mono">indexed</span> 的参数，其余参数在 data 里。</p>
 
   <div class="row">
-    <input id="token" placeholder="token 合约地址 0x...（留空=任意合约）">
+    <input id="token" list="tokenList" placeholder="token 合约地址 0x...（留空=任意合约；可下拉选已知代币）">
   </div>
   <div class="row"><input id="topic0" placeholder="topic0：事件签名哈希（留空=任意事件）"></div>
   <div class="row"><input id="topic1" placeholder="topic1：如 Transfer 的 from"></div>
